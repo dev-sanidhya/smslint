@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmsLint - check an SMS before it goes out to a customer list</title>
+<meta name="description" content="Paste a message and your send settings. SmsLint shows the encoding, how many segments it will bill as, the cost, which characters force the expensive encoding, and who would be messaged during quiet hours.">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d38; --text:#e8ecf3; --muted:#98a2b3; --acc:#4c7dff; --hi:#ff6b6b; --med:#f5a524; --low:#6ea8fe; --ok:#3ddc97; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; line-height:1.5; }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:780px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 10px; font-weight:500; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; text-transform:uppercase; letter-spacing:.06em; }
+  label:first-of-type { margin-top:0; }
+  textarea { width:100%; min-height:210px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; resize:vertical; white-space:pre; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:19px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .item { border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; padding:9px 12px; margin-bottom:8px; font-size:14px; }
+  .item.high { border-left-color:var(--hi); } .item.medium { border-left-color:var(--med); } .item.low { border-left-color:var(--low); } .item.ok { border-left-color:var(--ok); }
+  .item .t { font-weight:600; } .item .d { color:var(--muted); font-size:13px; margin-top:2px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; overflow:auto; margin:0 0 10px; white-space:pre-wrap; max-height:340px; }
+  .err { color:#ff8a8a; font-size:13px; margin-top:8px; min-height:18px; }
+  .note { color:var(--muted); font-size:12.5px; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SmsLint</h1>
+  <p class="sub">Messaging platforms live on small details: one smart quote turns a 160-character message into a 70-character one and doubles the bill, a missing opt-out line is a compliance risk, and a 3 a.m. send is a complaint. Paste your message and settings (send time, recipients&#x27; time zones, quiet hours, price per segment) and SmsLint reports the encoding, segment count and cost, the characters to fix, and every recipient who would receive it in quiet hours. Runs in your browser.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>Input</h2>
+      <div id="inputs"></div>
+      <div class="err" id="err"></div>
+      <div class="btns"><button id="b-run">Check the message</button><button id="b-sample" class="ghost">Load sample</button><button id="b-clear" class="ghost">Clear</button><button id="b-copy" class="ghost">Copy result</button></div>
+      <p class="note">Uses the standard GSM 03.38 character set. Segment rules: 160 or 153 characters for GSM, 70 or 67 for Unicode.</p>
+    </div>
+    <div class="panel"><h2>Result</h2><div id="out"></div></div>
+  </div>
+</div>
+<script>
+// CORE START
+var GSM = '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿' + 'abcdefghijklmnopqrstuvwxyzäöñüà';
+var GSM_EXT = '^{}\\[~]|€';
+function classify(text) {
+  var units = 0, bad = [];
+  var chars = Array.from(String(text || ''));
+  chars.forEach(function (c) { if (GSM.indexOf(c) > -1) units += 1; else if (GSM_EXT.indexOf(c) > -1) units += 2; else bad.push(c); });
+  if (!bad.length) return { encoding: 'GSM-7', length: units, bad: [] };
+  var u16 = 0; chars.forEach(function (c) { u16 += c.length; });
+  var uniq = []; bad.forEach(function (c) { if (uniq.indexOf(c) < 0) uniq.push(c); });
+  return { encoding: 'UCS-2', length: u16, bad: uniq };
+}
+function segments(c) {
+  var single = c.encoding === 'GSM-7' ? 160 : 70, multi = c.encoding === 'GSM-7' ? 153 : 67;
+  return c.length === 0 ? 0 : c.length <= single ? 1 : Math.ceil(c.length / multi);
+}
+function suggestFix(ch) { var m = { '‘': "'", '’': "'", '“': '"', '”': '"', '–': '-', '—': '-', '…': '...', ' ': ' ' }; return m[ch] || null; }
+function quietHits(settings) {
+  var t = /T(\d{2}):(\d{2})/.exec(settings.sendAtUtc || ''), h = t ? +t[1] + (+t[2]) / 60 : 12, qs = settings.quietStart == null ? 21 : settings.quietStart, qe = settings.quietEnd == null ? 8 : settings.quietEnd;
+  return (settings.recipients || []).map(function (r) { var local = ((h + (r.utcOffset || 0)) % 24 + 24) % 24; return { name: r.name, local: local, quiet: local >= qs || local < qe }; });
+}
+function lint(message, settings) {
+  var c = classify(message), seg = segments(c), recips = (settings.recipients || []).reduce(function (a, r) { return a + (r.count || 1); }, 0);
+  var q = quietHits(settings), quiet = q.filter(function (x) { return x.quiet; });
+  var flags = [];
+  if (!/\b(stop|unsubscribe|opt.?out)\b/i.test(message)) flags.push({ sev: 'high', title: 'No opt-out instruction', text: 'Add a line such as "Reply STOP to opt out".' });
+  if (c.encoding === 'UCS-2') flags.push({ sev: 'medium', title: 'Unicode characters force the expensive encoding', text: 'Characters: ' + c.bad.join(' ') + '. ' + c.bad.map(function (ch) { var f = suggestFix(ch); return f ? ch + ' -> ' + f : null; }).filter(Boolean).join(', ') });
+  if (quiet.length) flags.push({ sev: 'high', title: quiet.length + ' recipient group(s) would be messaged in quiet hours', text: quiet.map(function (x) { return x.name + ' (' + x.local.toFixed(1).replace('.0', '') + ':00 local)'; }).join(', ') });
+  if (/https?:\/\/(bit\.ly|tinyurl\.com|t\.co)\//i.test(message)) flags.push({ sev: 'medium', title: 'Public link shortener', text: 'Carriers often filter these. Use your own branded short domain.' });
+  var letters = message.replace(/[^A-Za-z]/g, ''); if (letters.length > 20 && message.replace(/[^A-Z]/g, '').length / letters.length > 0.6) flags.push({ sev: 'low', title: 'Mostly capital letters', text: 'It reads as shouting and can trigger spam filters.' });
+  var cost = seg * recips * (settings.pricePerSegment || 0);
+  return { classification: c, segments: seg, recipients: recips, cost: cost, flags: flags, quiet: quiet.length };
+}
+function run(inputs) {
+  var s; try { s = JSON.parse(inputs[1] || '{}'); } catch (e) { return { error: 'Settings must be valid JSON: ' + e.message }; }
+  if (!inputs[0].trim()) return { error: 'Type a message.' };
+  var r = lint(inputs[0], s);
+  return {
+    stats: [['encoding', r.classification.encoding], ['length', r.classification.length], ['segments billed', r.segments], ['recipients', r.recipients], ['campaign cost', (r.cost).toFixed(2)]],
+    items: r.flags.length ? r.flags : [{ sev: 'ok', title: 'Ready to send', text: 'Single encoding, opt-out present, nobody in quiet hours.' }]
+  };
+}
+var SAMPLE_INPUTS = ['Hi Sam – your table is booked for 7pm tonight. We’ll see you there! Manage your booking: https://bit.ly/3xYzAb', JSON.stringify({ sendAtUtc: '2026-12-02T03:30', quietStart: 21, quietEnd: 8, pricePerSegment: 0.0075, recipients: [{ name: 'New York', utcOffset: -5, count: 4200 }, { name: 'London', utcOffset: 0, count: 2600 }, { name: 'Mumbai', utcOffset: 5.5, count: 3100 }] }, null, 1)];
+
+// CORE END
+
+var LABELS = ["Message", "Send settings (JSON)"];
+function el(id) { return document.getElementById(id); }
+var lastText = '';
+
+function readInputs() { return LABELS.map(function (_, i) { return el('in' + i).value; }); }
+
+function render() {
+  var out = el('out'); out.innerHTML = ''; el('err').textContent = '';
+  var ins = readInputs();
+  if (!ins.some(function (s) { return s.trim(); })) { out.textContent = 'Paste input or load the sample.'; lastText = ''; return; }
+  var r;
+  try { r = run(ins); } catch (e) { el('err').textContent = 'Could not read the input: ' + e.message; return; }
+  if (r.error) { el('err').textContent = r.error; return; }
+  var parts = [];
+  if (r.stats && r.stats.length) {
+    var s = document.createElement('div'); s.className = 'stats';
+    r.stats.forEach(function (x) { var d = document.createElement('div'); d.className = 'stat'; var b = document.createElement('b'); b.textContent = x[1]; var l = document.createElement('span'); l.textContent = x[0]; d.appendChild(b); d.appendChild(l); s.appendChild(d); parts.push(x[0] + ': ' + x[1]); });
+    out.appendChild(s);
+  }
+  if (r.table) {
+    var t = document.createElement('table'), h = document.createElement('tr');
+    r.table.head.forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
+    t.appendChild(h);
+    r.table.rows.forEach(function (row) { var tr = document.createElement('tr'); row.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); });
+    out.appendChild(t);
+  }
+  (r.items || []).forEach(function (it) {
+    var d = document.createElement('div'); d.className = 'item ' + (it.sev || ''); var a = document.createElement('div'); a.className = 't'; a.textContent = it.title; d.appendChild(a);
+    if (it.text) { var b = document.createElement('div'); b.className = 'd'; b.textContent = it.text; d.appendChild(b); }
+    out.appendChild(d); parts.push((it.title || '') + (it.text ? ': ' + it.text : ''));
+  });
+  if (r.pre) { var p = document.createElement('pre'); p.textContent = r.pre; out.appendChild(p); parts.push(r.pre); }
+  lastText = parts.join('\n');
+}
+
+(function init() {
+  var box = el('inputs');
+  LABELS.forEach(function (l, i) {
+    var lab = document.createElement('label'); lab.setAttribute('for', 'in' + i); lab.textContent = l;
+    var ta = document.createElement('textarea'); ta.id = 'in' + i; ta.spellcheck = false; ta.value = SAMPLE_INPUTS[i] || '';
+    ta.addEventListener('input', render);
+    box.appendChild(lab); box.appendChild(ta);
+  });
+  el('b-run').addEventListener('click', render);
+  el('b-sample').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = SAMPLE_INPUTS[i] || ''; }); render(); });
+  el('b-clear').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = ''; }); render(); });
+  el('b-copy').addEventListener('click', function () { if (lastText && navigator.clipboard) navigator.clipboard.writeText(lastText); });
+  render();
+})();
+</script>
+</body>
+</html>
